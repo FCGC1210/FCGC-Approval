@@ -1,0 +1,651 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>FCGC - Disbursement Approval</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    html, body {
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      max-width: 100vw;
+      overflow-x: hidden;
+      -webkit-tap-highlight-color: transparent;
+    }
+    .scrollbar-thin::-webkit-scrollbar { width: 6px; height: 6px; }
+    .scrollbar-thin::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 9999px; }
+
+    @keyframes indeterminateBar {
+      0% { transform: translateX(-100%); width: 45%; }
+      50% { transform: translateX(40%); width: 60%; }
+      100% { transform: translateX(180%); width: 45%; }
+    }
+    .animate-indeterminate {
+      animation: indeterminateBar 1.4s ease-in-out infinite;
+    }
+  </style>
+</head>
+<body class="bg-slate-100 text-slate-900 min-h-screen w-full overflow-x-hidden flex flex-col">
+
+  <!-- GLOBAL LOADING OVERLAY -->
+  <div id="loadingOverlay" class="hidden fixed inset-0 bg-slate-900/60 backdrop-blur-[2px] flex items-center justify-center z-[100] p-4">
+    <div class="bg-white rounded-2xl shadow-2xl w-full max-w-xs p-6 text-center">
+      <div class="w-12 h-12 border-4 border-slate-200 border-t-emerald-600 rounded-full animate-spin mx-auto mb-4"></div>
+      <h3 id="loadingTitle" class="text-base font-bold text-slate-900">Processing...</h3>
+      <p id="loadingSubtext" class="text-xs text-slate-500 mt-1 mb-4">Saving to Google Sheet, please wait.</p>
+      <div class="w-full h-2 bg-slate-200 rounded-full overflow-hidden">
+        <div class="h-full bg-emerald-600 rounded-full animate-indeterminate"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- LOGIN OVERLAY (6-Digit PIN) -->
+  <div id="loginScreen" class="fixed inset-0 bg-slate-900/95 flex items-center justify-center z-50 p-4">
+    <div class="bg-white rounded-2xl shadow-2xl w-full max-w-sm p-6 text-center">
+      <div class="w-14 h-14 rounded-2xl bg-blue-600 text-white font-bold text-2xl flex items-center justify-center mx-auto mb-3 shadow">FC</div>
+      <h1 class="text-xl font-bold text-slate-900">FCGC Disbursement Approval</h1>
+      <p class="text-sm text-slate-500 mt-1 mb-5">Enter your 6-digit PIN to sign in</p>
+
+      <input id="pinInput" type="password" inputmode="numeric" maxlength="6" placeholder="••••••"
+        class="w-full text-center text-3xl tracking-[0.4em] border-2 border-slate-300 rounded-xl py-3 px-4 focus:outline-none focus:ring-2 focus:ring-blue-600 focus:border-blue-600" />
+      <p id="loginError" class="text-sm text-red-600 mt-2 min-h-[20px] font-medium"></p>
+
+      <button id="loginBtn" onclick="handleLogin()"
+        class="w-full mt-2 bg-blue-600 hover:bg-blue-700 active:bg-blue-800 text-white text-base font-bold py-3.5 rounded-xl transition disabled:opacity-60 shadow flex items-center justify-center gap-2">
+        Sign In
+      </button>
+      <p class="text-[11px] text-slate-400 mt-4">FC Group of Companies • v2.4</p>
+    </div>
+  </div>
+
+  <!-- MAIN APP -->
+  <div id="appShell" class="hidden flex-col min-h-screen lg:h-screen w-full max-w-full overflow-x-hidden">
+
+    <!-- TOP HEADER -->
+    <header class="bg-white border-b border-slate-200 px-3 py-2.5 w-full shrink-0 sticky top-0 z-30">
+      <div class="flex items-center justify-between gap-2 w-full min-w-0">
+        <div class="flex items-center gap-2.5 min-w-0">
+          <div class="w-9 h-9 rounded-lg bg-blue-600 text-white font-bold flex items-center justify-center shrink-0">FC</div>
+          <div class="min-w-0">
+            <h1 class="font-bold text-sm sm:text-base leading-tight truncate">FCGC Approval</h1>
+            <div class="text-xs text-slate-600 truncate">
+              <span id="pendingCount" class="font-bold">0</span> pending • <span id="pendingTotal" class="font-bold text-slate-900">₱0.00</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="flex items-center gap-1.5 shrink-0">
+          <span id="userBadge" class="text-[11px] bg-blue-50 text-blue-700 border border-blue-200 px-2 py-1 rounded-lg font-bold max-w-[100px] truncate">USER</span>
+          <button onclick="logout()" class="text-xs bg-slate-100 hover:bg-red-50 hover:text-red-600 text-slate-600 px-2.5 py-1.5 rounded-lg font-semibold">
+            Logout
+          </button>
+        </div>
+      </div>
+
+      <div class="mt-2 flex items-center gap-2 w-full min-w-0">
+        <input id="searchInput" type="text" placeholder="Search payee, CV, P.O..." oninput="applyFilters()"
+          class="flex-1 min-w-0 text-sm border border-slate-300 rounded-xl px-3 py-2 focus:outline-none focus:ring-2 focus:ring-blue-500" />
+        <button type="button" onclick="toggleFilters()" id="filterToggleBtn"
+          class="lg:hidden shrink-0 text-xs font-semibold bg-slate-100 hover:bg-slate-200 border border-slate-300 px-3 py-2 rounded-xl">
+          Filter
+        </button>
+        <button onclick="loadData()" id="refreshBtn"
+          class="shrink-0 text-xs sm:text-sm bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 px-3 py-2 rounded-xl font-bold">
+          Refresh
+        </button>
+      </div>
+
+      <div id="filterRow" class="hidden lg:flex flex-col sm:flex-row gap-2 mt-2 w-full min-w-0">
+        <select id="companyFilter" onchange="applyFilters()"
+          class="w-full min-w-0 sm:flex-1 text-sm border border-slate-300 rounded-xl px-3 py-2 bg-white truncate">
+          <option value="">All Companies</option>
+        </select>
+        <select id="auditFilter" onchange="applyFilters()"
+          class="w-full min-w-0 sm:w-48 text-sm border border-slate-300 rounded-xl px-3 py-2 bg-white">
+          <option value="">All AI Checks</option>
+          <option value="MATCH">✓ Match Only</option>
+          <option value="DISCREPANCY">⚠ Needs Check</option>
+          <option value="UNAUDITED">Not Checked Yet</option>
+        </select>
+      </div>
+    </header>
+
+    <!-- MAIN BODY -->
+    <main class="flex-1 flex flex-col lg:grid lg:grid-cols-12 w-full min-w-0 lg:overflow-hidden">
+
+      <!-- PANEL 1: QUEUE LIST -->
+      <section id="panelQueue" class="w-full lg:col-span-3 lg:border-r border-slate-200 bg-white lg:overflow-y-auto scrollbar-thin p-2.5 space-y-2.5">
+        <div class="text-center text-sm text-slate-400 py-10">Loading pending requests...</div>
+      </section>
+
+      <!-- PANEL 2: DETAILS & DECISION -->
+      <section id="panelDetail" class="hidden lg:flex lg:col-span-5 lg:border-r border-slate-200 bg-slate-50 flex-col w-full min-w-0 lg:overflow-hidden">
+        <div class="lg:hidden bg-white border-b border-slate-200 px-3 py-2 flex items-center justify-between">
+          <button onclick="showMobileQueue()" class="flex items-center gap-1 text-sm font-bold text-blue-700 bg-blue-50 px-3 py-1.5 rounded-lg">
+            ← Back to List
+          </button>
+          <span id="mobileCounter" class="text-xs font-semibold text-slate-500">1 of 1</span>
+        </div>
+
+        <div class="flex-1 lg:overflow-y-auto scrollbar-thin p-3 sm:p-4 space-y-3 pb-28 lg:pb-4" id="detailPane">
+          <div class="text-center text-sm text-slate-400 py-16">Tap a request to view details</div>
+        </div>
+
+        <div id="actionFooter" class="fixed lg:static bottom-0 left-0 right-0 z-30 bg-white border-t border-slate-200 px-3 py-2.5 shadow-[0_-4px_12px_rgba(0,0,0,0.06)] lg:shadow-none">
+          <div class="flex items-center justify-between gap-2 max-w-full">
+            <div class="flex gap-1.5 shrink-0">
+              <button onclick="navigateItem(-1)" class="px-3 py-2.5 text-xs sm:text-sm font-bold rounded-xl border border-slate-300 bg-slate-50 active:bg-slate-200">
+                ← Prev
+              </button>
+              <button onclick="navigateItem(1)" class="px-3 py-2.5 text-xs sm:text-sm font-bold rounded-xl border border-slate-300 bg-slate-50 active:bg-slate-200">
+                Next →
+              </button>
+            </div>
+            <div class="flex gap-1.5 flex-1 justify-end min-w-0">
+              <button id="flagBtn" onclick="openFlagModal()"
+                class="px-3 sm:px-4 py-2.5 text-xs sm:text-sm font-bold rounded-xl bg-amber-500 hover:bg-amber-600 active:bg-amber-700 text-white disabled:opacity-50 truncate">
+                ✕ Flag / Reject
+              </button>
+              <button id="approveBtn" onclick="openApproveModal()"
+                class="px-4 sm:px-5 py-2.5 text-xs sm:text-sm font-bold rounded-xl bg-emerald-600 hover:bg-emerald-700 active:bg-emerald-800 text-white disabled:opacity-50 truncate">
+                ✓ Approve
+              </button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- PANEL 3: SUPPORTING DOCUMENT & AI CHECK -->
+      <section id="panelDocs" class="hidden lg:flex lg:col-span-4 bg-white flex-col w-full min-w-0 lg:overflow-hidden pb-24 lg:pb-0">
+        <div class="p-3 border-t lg:border-t-0 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2 shrink-0 bg-slate-50 lg:bg-white">
+          <span class="text-sm font-bold text-slate-800">Receipt / PDF Attachment</span>
+          <div class="flex items-center gap-2 shrink-0">
+            <button id="auditBtn" onclick="runAuditForSelected()"
+              class="text-xs bg-indigo-600 hover:bg-indigo-700 text-white px-3 py-1.5 rounded-lg font-bold disabled:opacity-50">
+              Run AI Check
+            </button>
+            <a id="openDriveLink" href="#" target="_blank"
+              class="hidden text-xs bg-blue-50 text-blue-700 border border-blue-200 px-3 py-1.5 rounded-lg font-bold">
+              Open Full PDF
+            </a>
+          </div>
+        </div>
+        <div class="flex-1 lg:overflow-y-auto scrollbar-thin p-3 space-y-3">
+          <div id="pdfViewerWrap" class="w-full h-80 sm:h-96 bg-slate-100 rounded-xl border border-slate-200 flex items-center justify-center overflow-hidden">
+            <span class="text-xs text-slate-400">No document selected</span>
+          </div>
+          <div id="aiAuditBox" class="bg-slate-50 border border-slate-200 rounded-xl p-3 text-sm space-y-1.5">
+            <div class="font-bold text-slate-800">AI Check Summary</div>
+            <div class="text-slate-400 text-xs">Tap a request to view AI audit details.</div>
+          </div>
+        </div>
+      </section>
+
+    </main>
+
+    <footer class="hidden lg:flex bg-white border-t border-slate-200 px-4 py-1 text-[11px] text-slate-400 justify-between shrink-0">
+      <span>FCGC - Disbursement Approval</span>
+      <span id="versionFooter">v2.4</span>
+    </footer>
+  </div>
+
+  <!-- CUSTOM APPROVE MODAL -->
+  <div id="approveModal" class="hidden fixed inset-0 bg-slate-900/60 flex items-center justify-center z-50 p-4">
+    <div class="bg-white rounded-2xl shadow-xl max-w-sm w-full p-5">
+      <h3 class="text-lg font-bold text-slate-900">Approve this request?</h3>
+      <p id="approveModalText" class="text-sm text-slate-600 mt-1.5 mb-5"></p>
+      <div class="flex justify-end gap-2">
+        <button id="cancelApproveBtn" onclick="closeModals()" class="px-4 py-2.5 text-sm font-semibold rounded-xl border border-slate-300 disabled:opacity-50">Cancel</button>
+        <button id="confirmApproveBtn" onclick="submitDecision('APPROVED', '')"
+          class="px-5 py-2.5 text-sm rounded-xl bg-emerald-600 text-white font-bold disabled:opacity-70 flex items-center justify-center gap-2">
+          <span>Yes, Approve</span>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- CUSTOM FLAG / REJECT MODAL -->
+  <div id="flagModal" class="hidden fixed inset-0 bg-slate-900/60 flex items-center justify-center z-50 p-4">
+    <div class="bg-white rounded-2xl shadow-xl max-w-md w-full p-5">
+      <h3 class="text-lg font-bold text-slate-900">Flag or Reject Request</h3>
+      <p class="text-xs text-slate-500 mt-1 mb-3">
+        Saved to Record as: <strong>REASON by <span id="modalUserName"></span></strong>
+      </p>
+
+      <div class="flex flex-wrap gap-2 mb-3">
+        <button type="button" onclick="setReason('WRONG P.O. NUMBER')" class="text-xs font-semibold bg-slate-100 hover:bg-slate-200 px-3 py-2 rounded-lg">WRONG P.O. NUMBER</button>
+        <button type="button" onclick="setReason('WRONG DETAILS')" class="text-xs font-semibold bg-slate-100 hover:bg-slate-200 px-3 py-2 rounded-lg">WRONG DETAILS</button>
+        <button type="button" onclick="setReason('REJECTED')" class="text-xs font-semibold bg-red-50 hover:bg-red-100 text-red-700 px-3 py-2 rounded-lg">REJECTED</button>
+        <button type="button" onclick="setReason('FOR REVIEW')" class="text-xs font-semibold bg-amber-50 hover:bg-amber-100 text-amber-700 px-3 py-2 rounded-lg">FOR REVIEW</button>
+        <button type="button" onclick="setReason('AMOUNT MISMATCH')" class="text-xs font-semibold bg-slate-100 hover:bg-slate-200 px-3 py-2 rounded-lg">AMOUNT MISMATCH</button>
+      </div>
+
+      <input id="flagReasonInput" type="text" placeholder="Or type your reason here..."
+        class="w-full border border-slate-300 rounded-xl px-3 py-2.5 text-sm mb-4 focus:outline-none focus:ring-2 focus:ring-amber-500" />
+      <div class="flex justify-end gap-2">
+        <button id="cancelFlagBtn" onclick="closeModals()" class="px-4 py-2.5 text-sm font-semibold rounded-xl border border-slate-300 disabled:opacity-50">Cancel</button>
+        <button id="confirmFlagBtn" onclick="submitFlagDecision()"
+          class="px-5 py-2.5 text-sm rounded-xl bg-amber-600 text-white font-bold disabled:opacity-70 flex items-center justify-center gap-2">
+          <span>Submit</span>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- TOAST -->
+  <div id="toast" class="hidden fixed top-4 left-1/2 -translate-x-1/2 z-50 px-5 py-3 rounded-xl shadow-lg text-sm font-bold text-white whitespace-nowrap max-w-[92vw] truncate"></div>
+
+  <script>
+    const API_URL = 'https://script.google.com/macros/s/AKfycbzvpddTiK7RSxhQXY3KmYwkG-qLrKROC_8X8G2orR2dKdwdoULrIhKNH5fSa8DP1PoX/exec';
+
+    async function callApi(action, extraData = {}) {
+      const response = await fetch(API_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify({ action, ...extraData })
+      });
+      if (!response.ok) {
+        throw new Error('HTTP ' + response.status);
+      }
+      return await response.json();
+    }
+
+    let currentUser = null;
+    let allItems = [];
+    let filteredItems = [];
+    let selectedIndex = -1;
+    let mobileView = 'queue';
+
+    function showLoading(title, subtext) {
+      document.getElementById('loadingTitle').textContent = title || 'Processing...';
+      document.getElementById('loadingSubtext').textContent = subtext || 'Saving to Google Sheet, please wait.';
+      document.getElementById('loadingOverlay').classList.remove('hidden');
+    }
+
+    function hideLoading() {
+      document.getElementById('loadingOverlay').classList.add('hidden');
+    }
+
+    function isMobile() {
+      return window.innerWidth < 1024;
+    }
+
+    function toggleFilters() {
+      const row = document.getElementById('filterRow');
+      row.classList.toggle('hidden');
+      row.classList.toggle('flex');
+    }
+
+    function showMobileQueue() {
+      mobileView = 'queue';
+      document.getElementById('panelQueue').classList.remove('hidden');
+      document.getElementById('panelDetail').classList.add('hidden');
+      document.getElementById('panelDetail').classList.remove('flex');
+      document.getElementById('panelDocs').classList.add('hidden');
+      document.getElementById('panelDocs').classList.remove('flex');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+
+    function showMobileDetail() {
+      mobileView = 'detail';
+      if (isMobile()) {
+        document.getElementById('panelQueue').classList.add('hidden');
+      }
+      document.getElementById('panelDetail').classList.remove('hidden');
+      document.getElementById('panelDetail').classList.add('flex');
+      document.getElementById('panelDocs').classList.remove('hidden');
+      document.getElementById('panelDocs').classList.add('flex');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+
+    function fmtPeso(n) {
+      return '₱' + Number(n || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    }
+
+    function showToast(msg, type = 'success') {
+      const el = document.getElementById('toast');
+      el.textContent = msg;
+      el.className = 'fixed top-4 left-1/2 -translate-x-1/2 z-50 px-5 py-3 rounded-xl shadow-lg text-sm font-bold text-white whitespace-nowrap max-w-[92vw] truncate ' +
+        (type === 'error' ? 'bg-red-600' : 'bg-emerald-600');
+      el.classList.remove('hidden');
+      setTimeout(() => el.classList.add('hidden'), 3000);
+    }
+
+    async function handleLogin() {
+      const pin = document.getElementById('pinInput').value.trim();
+      const errEl = document.getElementById('loginError');
+      const btn = document.getElementById('loginBtn');
+      if (!/^\d{6}$/.test(pin)) {
+        errEl.textContent = 'Please enter a valid 6-digit PIN.';
+        return;
+      }
+      errEl.textContent = '';
+      btn.disabled = true;
+      btn.innerHTML = '<span class="w-4 h-4 border-2 border-white/40 border-t-white rounded-full animate-spin"></span> Checking PIN...';
+
+      try {
+        const res = await callApi('verifyPin', { pin });
+        btn.disabled = false;
+        btn.textContent = 'Sign In';
+        if (!res.success) {
+          errEl.textContent = res.message;
+          return;
+        }
+        currentUser = res.user;
+        document.getElementById('userBadge').textContent = currentUser.name;
+        document.getElementById('modalUserName').textContent = currentUser.name;
+        document.getElementById('versionFooter').textContent = res.appVersion || 'v2.4';
+        document.getElementById('loginScreen').classList.add('hidden');
+        document.getElementById('appShell').classList.remove('hidden');
+        document.getElementById('appShell').classList.add('flex');
+        loadData();
+      } catch (err) {
+        btn.disabled = false;
+        btn.textContent = 'Sign In';
+        errEl.textContent = 'Connection error: ' + err.message;
+      }
+    }
+
+    document.getElementById('pinInput').addEventListener('keydown', e => {
+      if (e.key === 'Enter') handleLogin();
+    });
+
+    function logout() {
+      currentUser = null;
+      document.getElementById('pinInput').value = '';
+      document.getElementById('appShell').classList.add('hidden');
+      document.getElementById('appShell').classList.remove('flex');
+      document.getElementById('loginScreen').classList.remove('hidden');
+      showMobileQueue();
+    }
+
+    async function loadData() {
+      const btn = document.getElementById('refreshBtn');
+      btn.disabled = true;
+      btn.textContent = 'Loading...';
+
+      try {
+        const res = await callApi('getPendingDisbursements');
+        btn.disabled = false;
+        btn.textContent = 'Refresh';
+        if (!res.success) {
+          showToast(res.message, 'error');
+          return;
+        }
+        allItems = res.items || [];
+        const cf = document.getElementById('companyFilter');
+        const cur = cf.value;
+        cf.innerHTML = '<option value="">All Companies</option>' +
+          res.companies.map(c => `<option value="${c}">${c}</option>`).join('');
+        cf.value = cur;
+        applyFilters();
+      } catch (err) {
+        btn.disabled = false;
+        btn.textContent = 'Refresh';
+        showToast('Failed to load: ' + err.message, 'error');
+      }
+    }
+
+    function applyFilters() {
+      const q = document.getElementById('searchInput').value.trim().toLowerCase();
+      const comp = document.getElementById('companyFilter').value;
+      const aud = document.getElementById('auditFilter').value;
+
+      filteredItems = allItems.filter(it => {
+        if (comp && it.company !== comp) return false;
+        if (aud && it.auditStatus !== aud) return false;
+        if (q) {
+          const hay = `${it.payee} ${it.voucherNumber} ${it.particular} ${it.poNo} ${it.company}`.toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      });
+
+      const total = filteredItems.reduce((s, x) => s + (x.amount || 0), 0);
+      document.getElementById('pendingCount').textContent = filteredItems.length.toLocaleString('en-US');
+      document.getElementById('pendingTotal').textContent = fmtPeso(total);
+
+      renderQueue();
+      if (filteredItems.length > 0) {
+        const nextIdx = Math.min(Math.max(selectedIndex, 0), filteredItems.length - 1);
+        selectItem(nextIdx, false);
+      } else {
+        selectedIndex = -1;
+        document.getElementById('detailPane').innerHTML = '<div class="text-center text-sm text-slate-400 py-16">No pending requests match your filter.</div>';
+        if (isMobile()) showMobileQueue();
+      }
+    }
+
+    function renderQueue() {
+      const wrap = document.getElementById('panelQueue');
+      if (filteredItems.length === 0) {
+        wrap.innerHTML = '<div class="text-center text-sm text-slate-400 py-10">No pending requests found</div>';
+        return;
+      }
+      wrap.innerHTML = filteredItems.map((it, idx) => {
+        const active = idx === selectedIndex ? 'border-blue-600 bg-blue-50/70 ring-1 ring-blue-500' : 'border-slate-200 hover:bg-slate-50';
+        const auditBadge = it.auditStatus === 'MATCH'
+          ? '<span class="shrink-0 px-2 py-0.5 text-[10px] font-bold rounded-full bg-emerald-100 text-emerald-700">MATCH</span>'
+          : (it.auditStatus === 'DISCREPANCY'
+            ? '<span class="shrink-0 px-2 py-0.5 text-[10px] font-bold rounded-full bg-red-100 text-red-700">CHECK</span>'
+            : '<span class="shrink-0 px-2 py-0.5 text-[10px] font-semibold rounded-full bg-slate-100 text-slate-500">NEW</span>');
+        return `
+          <div onclick="selectItem(${idx}, true)" class="cursor-pointer border rounded-2xl p-3 transition w-full min-w-0 ${active}">
+            <div class="flex justify-between items-center gap-2 min-w-0">
+              <span class="text-[11px] font-bold text-blue-700 uppercase truncate min-w-0">${it.company}</span>
+              ${auditBadge}
+            </div>
+            <div class="text-base font-extrabold text-slate-900 truncate mt-1">${it.payee || '(No Payee)'}</div>
+            <div class="text-xs text-slate-500 line-clamp-2 mt-0.5 break-words">${it.particular}</div>
+            <div class="flex justify-between items-center mt-2">
+              <span class="text-base font-black text-slate-900">${fmtPeso(it.amount)}</span>
+              <span class="text-xs text-slate-400">${it.accountingDate}</span>
+            </div>
+          </div>`;
+      }).join('');
+    }
+
+    function selectItem(idx, openOnMobile = true) {
+      if (idx < 0 || idx >= filteredItems.length) return;
+      selectedIndex = idx;
+      renderQueue();
+      const it = filteredItems[idx];
+
+      document.getElementById('mobileCounter').textContent = `${idx + 1} of ${filteredItems.length}`;
+      const diffClass = it.poDiff !== 0 ? 'text-red-600 font-extrabold' : 'text-emerald-700 font-bold';
+
+      document.getElementById('detailPane').innerHTML = `
+        <div class="bg-white border border-slate-200 rounded-2xl p-4 shadow-sm w-full min-w-0">
+          <div class="text-xs font-bold text-blue-600 uppercase break-words">${it.company}</div>
+          <h2 class="text-xl font-black text-slate-900 mt-0.5 break-words">${it.payee}</h2>
+          <div class="text-3xl font-black text-slate-900 mt-2">${fmtPeso(it.amount)}</div>
+          <div class="text-xs text-slate-500 mt-1">
+            CV: <strong class="text-slate-800">${it.voucherNumber || 'N/A'}</strong> • Date: <strong class="text-slate-800">${it.accountingDate}</strong>
+          </div>
+          <div class="mt-3 pt-3 border-t border-slate-100 text-sm text-slate-800 whitespace-pre-wrap break-words">${it.particular}</div>
+        </div>
+
+        <div class="bg-white border border-slate-200 rounded-2xl p-4 grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm w-full min-w-0">
+          <div><span class="text-xs text-slate-400 block">Debit Account</span><strong class="text-slate-800 break-words">${it.debit || '-'}</strong></div>
+          <div><span class="text-xs text-slate-400 block">Credit Account</span><strong class="text-slate-800 break-words">${it.credit || '-'}</strong></div>
+          <div><span class="text-xs text-slate-400 block">Expense Type</span><strong class="text-slate-800 break-words">${it.expenseType || '-'}</strong></div>
+          <div><span class="text-xs text-slate-400 block">Prepared By</span><strong class="text-slate-800 break-words">${it.preparedBy || '-'}</strong></div>
+        </div>
+
+        <div class="bg-white border border-slate-200 rounded-2xl p-4 text-sm space-y-2 w-full min-w-0">
+          <div class="font-bold text-slate-900">P.O. Check</div>
+          <div class="grid grid-cols-2 gap-3 text-xs sm:text-sm">
+            <div><span class="text-xs text-slate-400 block">P.O. No.</span><strong>${it.poNo || '-'}</strong></div>
+            <div><span class="text-xs text-slate-400 block">P.O. Status</span><strong>${it.poStatus || '-'}</strong></div>
+            <div><span class="text-xs text-slate-400 block">P.O. Amount</span><strong>${fmtPeso(it.poAmount)}</strong></div>
+            <div><span class="text-xs text-slate-400 block">Difference</span><span class="${diffClass}">${fmtPeso(it.poDiff)}</span></div>
+            <div class="col-span-2"><span class="text-xs text-slate-400 block">P.O. Payee</span><strong class="break-words">${it.poPayee || '-'}</strong></div>
+            <div class="col-span-2"><span class="text-xs text-slate-400 block">P.O. Debit</span><strong class="break-words">${it.poDebit || '-'}</strong></div>
+          </div>
+        </div>
+      `;
+
+      const viewer = document.getElementById('pdfViewerWrap');
+      const link = document.getElementById('openDriveLink');
+      if (it.fileId) {
+        viewer.innerHTML = `<iframe src="https://drive.google.com/file/d/${it.fileId}/preview" class="w-full h-full border-0"></iframe>`;
+        link.href = it.docUrl;
+        link.classList.remove('hidden');
+      } else {
+        viewer.innerHTML = '<span class="text-xs text-slate-400">No receipt or PDF attached</span>';
+        link.classList.add('hidden');
+      }
+
+      const noteColor = it.auditStatus === 'MATCH' ? 'text-emerald-700' : (it.auditStatus === 'DISCREPANCY' ? 'text-red-700' : 'text-slate-500');
+      document.getElementById('aiAuditBox').innerHTML = `
+        <div class="font-bold text-slate-800">AI Check Summary</div>
+        <div><span class="text-slate-500">PDF Amount:</span> <strong>${fmtPeso(it.pdfAmount)}</strong></div>
+        <div><span class="text-slate-500">Suggested Debit:</span> <strong class="break-words">${it.suggestedDebit || '-'}</strong></div>
+        <div class="break-words"><span class="text-slate-500">PDF Summary:</span> ${it.pdfParticulars || '-'}</div>
+        <div class="pt-1.5 border-t border-slate-200 ${noteColor} break-words"><strong>Notes:</strong> ${it.pdfAuditNotes || 'Not checked yet. Tap "Run AI Check" above.'}</div>
+      `;
+
+      if (openOnMobile && isMobile()) {
+        showMobileDetail();
+      }
+    }
+
+    function navigateItem(delta) {
+      if (filteredItems.length === 0) return;
+      const next = selectedIndex + delta;
+      if (next >= 0 && next < filteredItems.length) {
+        selectItem(next, true);
+      }
+    }
+
+    function openApproveModal() {
+      if (selectedIndex < 0) return;
+      const it = filteredItems[selectedIndex];
+      document.getElementById('approveModalText').textContent = `Approve ${it.payee} for ${fmtPeso(it.amount)}?`;
+      document.getElementById('approveModal').classList.remove('hidden');
+    }
+
+    function openFlagModal() {
+      if (selectedIndex < 0) return;
+      document.getElementById('flagReasonInput').value = '';
+      document.getElementById('flagModal').classList.remove('hidden');
+    }
+
+    function closeModals() {
+      document.getElementById('approveModal').classList.add('hidden');
+      document.getElementById('flagModal').classList.add('hidden');
+    }
+
+    function setReason(txt) {
+      document.getElementById('flagReasonInput').value = txt;
+    }
+
+    function submitFlagDecision() {
+      const reason = document.getElementById('flagReasonInput').value.trim();
+      if (!reason) {
+        showToast('Please select or type a reason.', 'error');
+        return;
+      }
+      submitDecision('FLAG', reason);
+    }
+
+    async function submitDecision(decisionType, reason) {
+      if (selectedIndex < 0) return;
+      const it = filteredItems[selectedIndex];
+      const isApprove = decisionType === 'APPROVED';
+      const btn = document.getElementById(isApprove ? 'confirmApproveBtn' : 'confirmFlagBtn');
+      const cancelBtn = document.getElementById(isApprove ? 'cancelApproveBtn' : 'cancelFlagBtn');
+      const origHtml = btn.innerHTML;
+
+      btn.disabled = true;
+      cancelBtn.disabled = true;
+      btn.innerHTML = '<span class="w-4 h-4 border-2 border-white/40 border-t-white rounded-full animate-spin"></span> Saving...';
+
+      showLoading(
+        isApprove ? 'Saving Approval...' : 'Saving Note...',
+        isApprove ? `Approving ${it.payee} (${fmtPeso(it.amount)})` : 'Updating Google Sheet, please wait.'
+      );
+
+      try {
+        const res = await callApi('submitApproval', {
+          payload: {
+            userName: currentUser.name,
+            userRole: currentUser.role,
+            company: it.company,
+            dateCode: it.dateCode,
+            voucherNumber: it.voucherNumber,
+            decisionType: decisionType,
+            reason: reason
+          }
+        });
+        hideLoading();
+        btn.disabled = false;
+        cancelBtn.disabled = false;
+        btn.innerHTML = origHtml;
+        closeModals();
+        if (!res.success) {
+          showToast(res.message, 'error');
+          return;
+        }
+        showToast(res.message, 'success');
+        allItems = allItems.filter(x => !(x.company === it.company && x.dateCode === it.dateCode));
+        applyFilters();
+        if (isMobile() && filteredItems.length === 0) {
+          showMobileQueue();
+        }
+      } catch (err) {
+        hideLoading();
+        btn.disabled = false;
+        cancelBtn.disabled = false;
+        btn.innerHTML = origHtml;
+        closeModals();
+        showToast('Error: ' + err.message, 'error');
+      }
+    }
+
+    async function runAuditForSelected() {
+      if (selectedIndex < 0) return;
+      const it = filteredItems[selectedIndex];
+      if (!it.fileId) {
+        showToast('No supporting PDF attached.', 'error');
+        return;
+      }
+      const btn = document.getElementById('auditBtn');
+      btn.disabled = true;
+      btn.textContent = 'Checking...';
+      showLoading('Running AI Check...', 'Reading receipt/PDF attachment, please wait.');
+
+      try {
+        const res = await callApi('runSinglePdfAudit', {
+          rowNumber: it.rowNumber,
+          fileId: it.fileId,
+          sheetAmount: it.amount,
+          sheetPart: it.particular,
+          sheetDebit: it.debit,
+          userName: currentUser.name,
+          userRole: currentUser.role
+        });
+        hideLoading();
+        btn.disabled = false;
+        btn.textContent = 'Run AI Check';
+        if (!res.success) {
+          showToast(res.message, 'error');
+          return;
+        }
+        it.pdfAmount = res.data.pdfAmount;
+        it.pdfParticulars = res.data.pdfParticulars;
+        it.suggestedDebit = res.data.suggestedDebit;
+        it.pdfAuditNotes = res.data.auditNotes;
+        it.auditStatus = String(res.data.auditNotes || '').toUpperCase() === 'MATCH' ? 'MATCH' : 'DISCREPANCY';
+        showToast('AI Check complete!');
+        selectItem(selectedIndex, false);
+      } catch (err) {
+        hideLoading();
+        btn.disabled = false;
+        btn.textContent = 'Run AI Check';
+        showToast('AI Check failed: ' + err.message, 'error');
+      }
+    }
+  </script>
+</body>
+</html>
